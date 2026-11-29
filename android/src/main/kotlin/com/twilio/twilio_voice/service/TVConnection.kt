@@ -45,8 +45,21 @@ class TVCallInviteConnection(
         setCallParameters(callParams)
     }
 
+    /**
+     * Self-managed calls get no system incoming-call screen: Telecom asks the app to show its
+     * own. Post the ringing, full-screen notification (Answer / Decline) that opens the app.
+     */
+    override fun onShowIncomingCallUi() {
+        Log.d(TAG, "onShowIncomingCallUi")
+        val caller = getCallParameters()?.from?.takeIf { it.isNotBlank() }
+            ?: callInvite.from?.takeIf { it.isNotBlank() }
+            ?: "Unknown caller"
+        IncomingCallNotifier.show(context, callInvite.callSid, caller)
+    }
+
     override fun onAnswer() {
         Log.d(TAG, "onAnswer: onAnswer")
+        IncomingCallNotifier.cancel(context)
         super.onAnswer()
         setActive()
         twilioCall = callInvite.accept(context, this)
@@ -68,6 +81,7 @@ class TVCallInviteConnection(
 
     override fun onReject() {
         Log.d(TAG, "onReject: onReject")
+        IncomingCallNotifier.cancel(context)
         super.onReject()
         callInvite.reject(context)
         // if the call was answered, then immediately rejected/ended, we need to disconnect the call also
@@ -92,6 +106,7 @@ class TVCallInviteConnection(
      */
     fun reportMissedCall() {
         Log.i(TAG, "reportMissedCall: incoming invite cancelled by remote party before answer")
+        IncomingCallNotifier.cancel(context)
         twilioCall?.disconnect()
         // Always emit EVENT_MISSED -> CallEvent.missedCall (parity with iOS, which always sends
         // "Missed Call" and gates only the OS notification). The showNotifications setting controls
@@ -145,6 +160,8 @@ open class TVCallConnection(
         this.onAction = onAction
         audioModeIsVoip = true
         connectionCapabilities = CAPABILITY_MUTE or CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD
+        // The phone account is self-managed, so its connections are too.
+        connectionProperties = PROPERTY_SELF_MANAGED
     }
 
     fun setOnCallDisconnected(handler: CompletionHandler<DisconnectCause>) {
@@ -185,6 +202,7 @@ open class TVCallConnection(
      */
     override fun onConnectFailure(call: Call, callException: CallException) {
         Log.d(TAG, "onConnectFailure: onConnectFailure")
+        IncomingCallNotifier.cancel(context)
         twilioCall = null
         val rejectedErrorCodeList = listOf(
             31600, // Call invite rejected
@@ -320,6 +338,7 @@ open class TVCallConnection(
     override fun onDisconnected(call: Call, reason: CallException?) {
         // TODO run below only if we did NOT ended call i.e. remove disconnect from other client
         Log.d(TAG, "onDisconnected: onDisconnected, reason: ${reason?.message}.\nException: ${reason.toString()}")
+        IncomingCallNotifier.cancel(context)
         twilioCall = null
         onCallStateListener?.withValue(call.state)
         onEvent?.onChange(TVNativeCallEvents.EVENT_DISCONNECTED_REMOTE, Bundle().apply {
@@ -334,6 +353,7 @@ open class TVCallConnection(
     override fun onAbort() {
         super.onAbort()
         Log.i(TAG, "onAbort: onAbort")
+        IncomingCallNotifier.cancel(context)
         twilioCall?.disconnect()
         setDisconnected(DisconnectCause(DisconnectCause.CANCELED))
         onAction?.onChange(TVNativeCallActions.ACTION_ABORT, null)
@@ -344,6 +364,7 @@ open class TVCallConnection(
     override fun onDisconnect() {
         super.onDisconnect()
         Log.i(TAG, "onDisconnect: onDisconnect")
+        IncomingCallNotifier.cancel(context)
         twilioCall?.disconnect()
         setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
         this.onDisconnected?.withValue(DisconnectCause(DisconnectCause.LOCAL))
@@ -565,6 +586,7 @@ open class TVCallConnection(
      */
     fun disconnect() {
         Log.d(TAG, "disconnect: disconnect")
+        IncomingCallNotifier.cancel(context)
         if (this is TVCallInviteConnection && state == STATE_RINGING) {
             rejectInvite()
         } else {

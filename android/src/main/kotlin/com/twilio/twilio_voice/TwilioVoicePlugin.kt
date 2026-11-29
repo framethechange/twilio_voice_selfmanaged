@@ -16,7 +16,9 @@ import android.telecom.Connection
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
+import android.view.WindowManager
 import androidx.annotation.RequiresPermission
+import com.twilio.twilio_voice.service.IncomingCallNotifier
 import androidx.appcompat.app.AlertDialog
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -1461,7 +1463,12 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
         override fun onActivityCreated(a: Activity, savedInstanceState: Bundle?) {}
         override fun onActivityStarted(a: Activity) {}
         override fun onActivityPaused(a: Activity) {}
-        override fun onActivityStopped(a: Activity) {}
+        override fun onActivityStopped(a: Activity) {
+            // Stop showing over the lock screen once no call needs it.
+            if (a == activity && !TVConnectionService.hasActiveCalls()) {
+                showOverLockScreen(a, false)
+            }
+        }
         override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) {}
         override fun onActivityDestroyed(a: Activity) {}
     }
@@ -1473,6 +1480,7 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
         activityPluginBinding.addRequestPermissionsResultListener(this)
         activityPluginBinding.activity.application.registerActivityLifecycleCallbacks(activityLifecycleListener)
         registerReceiver()
+        handleCallIntent(activityPluginBinding.activity.intent)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
@@ -1553,7 +1561,41 @@ class TwilioVoicePlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamH
     //region Flutter NewIntentListener
     override fun onNewIntent(intent: Intent): Boolean {
         Log.d(TAG, "onNewIntent")
-        return false
+        return handleCallIntent(intent)
+    }
+
+    /**
+     * The incoming-call notification ([IncomingCallNotifier]) opens the app with extras: show
+     * the app over the lock screen and, when the user tapped Answer, answer the ringing call.
+     */
+    private fun handleCallIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val fromCall = intent.getBooleanExtra(IncomingCallNotifier.EXTRA_FROM_INCOMING_CALL, false)
+        val answerNow = intent.getBooleanExtra(IncomingCallNotifier.EXTRA_ANSWER_ON_OPEN, false)
+        if (!fromCall && !answerNow) return false
+        // Handle once: a rotation or relaunch must not answer again.
+        intent.removeExtra(IncomingCallNotifier.EXTRA_FROM_INCOMING_CALL)
+        intent.removeExtra(IncomingCallNotifier.EXTRA_ANSWER_ON_OPEN)
+        activity?.let { showOverLockScreen(it, true) }
+        if (answerNow && TVConnectionService.getIncomingCallHandle() != null) {
+            answer()
+        }
+        return true
+    }
+
+    private fun showOverLockScreen(a: Activity, show: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                a.setShowWhenLocked(show)
+                a.setTurnScreenOn(show)
+            } else {
+                @Suppress("DEPRECATION")
+                val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                if (show) a.window.addFlags(flags) else a.window.clearFlags(flags)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "showOverLockScreen: $e")
+        }
     }
     //endregion
 

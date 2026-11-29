@@ -1,6 +1,8 @@
 name: twilio_voice
 description: Provides an interface to Twilio's Programmable Voice SDK to allow adding voice-over-IP (VoIP) calling into your Flutter applications.
-version: 0.5.0
+# Fork of twilio_voice 0.5.0: Android uses a self-managed calling account, so the app
+# shows its own incoming-call screen instead of the system dialer. See FORK.md.
+version: 0.5.0+selfmanaged.1
 homepage: https://twilio-voice-web.web.app/
 repository: https://github.com/cybex-dev/twilio_voice
 issue_tracker: https://github.com/cybex-dev/twilio_voice/issues

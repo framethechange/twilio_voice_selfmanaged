@@ -47,9 +47,17 @@ object TelecomManagerExtension {
             "Provides calling services for $label"
         }
 
-        // register phone account
+        // Remove the SIM-style (managed) account that the original plugin registered under the
+        // plain app-name id, so Android's dialer stops showing and routing calls through it.
+        try {
+            unregisterPhoneAccount(PhoneAccountHandle(phoneAccountHandle.componentName, ctx.appName))
+        } catch (e: Exception) {
+            Log.w("TelecomManager", "registerPhoneAccount: could not remove the legacy managed account: ${e.message}")
+        }
+
+        // Self-managed: the app shows its own call screens; Android's dialer UI is not used.
         val phoneAccount = PhoneAccount.builder(phoneAccountHandle, label)
-            .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER or PhoneAccount.CAPABILITY_CONNECTION_MANAGER or PhoneAccount.CAPABILITY_CALL_SUBJECT)
+            .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
             .setShortDescription(description)
             .setIcon(Icon.createWithResource(ctx, ctx.applicationInfo.icon))
             .addSupportedUriScheme(PhoneAccount.SCHEME_TEL)
@@ -187,10 +195,17 @@ object TelecomManagerExtension {
      * @param ctx application context
      * @param name The name of the componentName Class (i.e. ConnectionService)
      */
-    @RequiresPermission(value = "android.permission.READ_PHONE_STATE")
     fun TelecomManager.hasCallCapableAccount(ctx: Context, name: String): Boolean {
-        if (!canReadPhoneState(ctx)) return false
-        return callCapablePhoneAccounts.any { it.componentName.className == name }
+        // Self-managed accounts are never listed in callCapablePhoneAccounts, so look the
+        // app's own account up directly.
+        val handle = getPhoneAccountHandle(ctx)
+        if (handle.componentName.className != name) return false
+        return try {
+            getPhoneAccount(handle) != null
+        } catch (e: SecurityException) {
+            Log.w("TelecomManager", "hasCallCapableAccount: ${e.message}")
+            false
+        }
     }
 
     /**
@@ -202,8 +217,11 @@ object TelecomManagerExtension {
         val appName = ctx.appName
         val componentName = ComponentName(ctx, TVConnectionService::class.java)
 
-        Log.d(TVConnectionService.TAG, "getPhoneAccountHandle: Get PhoneAccountHandle with name: $appName, componentName: $componentName")
-        return PhoneAccountHandle(componentName, appName)
+        // A new id (not the plain app name) so the self-managed account never collides with
+        // the managed account earlier versions registered.
+        val accountId = "$appName-selfmanaged"
+        Log.d(TVConnectionService.TAG, "getPhoneAccountHandle: Get PhoneAccountHandle with id: $accountId, componentName: $componentName")
+        return PhoneAccountHandle(componentName, accountId)
     }
 
     /**
@@ -227,6 +245,7 @@ object TelecomManagerExtension {
     @RequiresPermission(value = "android.permission.READ_PHONE_STATE")
     fun TelecomManager.isOnCall(ctx: Context): Boolean {
         if (!canReadPhoneState(ctx)) return false
-        return if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.O) isInCall else isInManagedCall
+        // isInManagedCall ignores self-managed calls; isInCall covers both.
+        return isInCall
     }
 }
